@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Magento isn't installed yet</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; color: #222; }
+  code, pre { font: 14px ui-monospace, monospace; }
+  pre { background: #f2f2f2; padding: .75rem 1rem; border-radius: 6px; overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>Magento isn't installed yet</h1>
+<p>The environment is running, but this project folder has no Magento store yet
+(<code>pub/index.php</code> is missing).</p>
+<p>To install a fresh Magento store, run this in the project folder:</p>
+<pre>docker compose run --rm install
+docker compose up -d --wait</pre>
+<p>For an existing project, follow "Existing project" in the README instead.</p>
+</body>
+</html>

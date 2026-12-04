@@ -1,0 +1,205 @@
+# Builds the environment's own images (docker/) for amd64 and arm64, and publishes them to Docker Hub.
+#
+# - Pull requests: build only, to catch broken Dockerfiles before merging.
+# - Pushes to a version branch (and the manual "Run workflow" button): publish when needed.
+#   .github/scripts/plan-image-release.py decides the tag from docker-compose.yml and Docker Hub:
+#   a tag that isn't published yet is published as it is; when docker/ changed and the tag is already
+#   published, the next build number is published and docker-compose.yml is updated by a commit from CI.
+#   The manual button counts as "docker/ changed", so it rebuilds (for example to pick up base image updates).
+#
+# Setup: a Docker Hub access token with Read & Write permission, saved as the repository secret DOCKERHUB_TOKEN.
+
+name: Images
+
+on:
+  pull_request:
+    paths: &image-paths
+      - docker/**
+      - docker-compose.yml
+      - .github/workflows/images.yml
+      - .github/scripts/plan-image-release.py
+  push:
+    branches:
+      - '2.4.*'
+    paths: *image-paths
+  workflow_dispatch:
+
+# One run per branch at a time, so two releases never pick the same build number
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # The services in docker-compose.yml that build an image (the others reuse these images)
+  IMAGES: http-cache web php console
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      current_tag: ${{ steps.plan.outputs.current_tag }}
+      namespace: ${{ steps.plan.outputs.namespace }}
+      bump: ${{ steps.plan.outputs.bump }}
+      push: ${{ github.event_name != 'pull_request' && steps.plan.outputs.publish == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Did docker/ change?
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" != push ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ]; then
+            changed=true    # manual run, pull request, or the first push of a new branch
+          elif git diff --quiet "$BEFORE" "$GITHUB_SHA" -- docker/; then
+            changed=false
+          else
+            changed=true
+          fi
+          echo "docker/ changed: $changed"
+          echo "docker_changed=$changed" >> "$GITHUB_OUTPUT"
+
+      - name: Plan the release
+        id: plan
+        run: python3 .github/scripts/plan-image-release.py docker-compose.yml "${{ steps.changes.outputs.docker_changed }}"
+
+  build:
+    needs: plan
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Docker Hub
+        if: needs.plan.outputs.push == 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ needs.plan.outputs.namespace }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Bake settings
+        id: settings
+        env:
+          ARCH: ${{ matrix.arch }}
+          PUSH: ${{ needs.plan.outputs.push }}
+          NAMESPACE: ${{ needs.plan.outputs.namespace }}
+        run: |
+          {
+            echo "set<<END_OF_SET"
+            echo "*.platform=linux/$ARCH"
+            for image in $IMAGES; do
+              echo "$image.cache-from=type=gha,scope=$image-$ARCH"
+              echo "$image.cache-to=type=gha,mode=max,scope=$image-$ARCH"
+              if [ "$PUSH" = true ]; then
+                # Push without a tag (by digest); the publish job tags both platforms together
+                echo "$image.tags="
+                echo "$image.output=type=image,name=$NAMESPACE/magento-dev-$image,push-by-digest=true,name-canonical=true,push=true"
+              else
+                echo "$image.output=type=cacheonly"
+              fi
+            done
+            echo "END_OF_SET"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Build
+        id: bake
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: docker-compose.yml
+          targets: http-cache,web,php,console
+          set: ${{ steps.settings.outputs.set }}
+
+      - name: Save digests
+        if: needs.plan.outputs.push == 'true'
+        env:
+          ARCH: ${{ matrix.arch }}
+          METADATA: ${{ steps.bake.outputs.metadata }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          python3 - "$RUNNER_TEMP/digests/$ARCH.json" <<'PYTHON'
+          import json, os, sys
+          metadata = json.loads(os.environ["METADATA"])
+          digests = {image: metadata[image]["containerimage.digest"] for image in os.environ["IMAGES"].split()}
+          json.dump(digests, open(sys.argv[1], "w"), indent=2)
+          print(json.dumps(digests, indent=2))
+          PYTHON
+
+      - name: Upload digests
+        if: needs.plan.outputs.push == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}.json
+          retention-days: 1
+
+  publish:
+    needs: [plan, build]
+    if: needs.plan.outputs.push == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      CURRENT_TAG: ${{ needs.plan.outputs.current_tag }}
+      NAMESPACE: ${{ needs.plan.outputs.namespace }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digests-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ needs.plan.outputs.namespace }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Tag the images (amd64 and arm64 under one tag)
+        run: |
+          for image in $IMAGES; do
+            repository="$NAMESPACE/magento-dev-$image"
+            amd64=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$RUNNER_TEMP/digests/amd64.json" "$image")
+            arm64=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$RUNNER_TEMP/digests/arm64.json" "$image")
+            docker buildx imagetools create --tag "$repository:$TAG" "$repository@$amd64" "$repository@$arm64"
+            docker buildx imagetools inspect "$repository:$TAG"
+          done
+
+      - name: Update docker-compose.yml to the new tag
+        if: needs.plan.outputs.bump == 'true'
+        run: |
+          sed -i "s#\(image: $NAMESPACE/magento-dev-[a-z-]*\):$CURRENT_TAG\$#\1:$TAG#" docker-compose.yml
+          git diff --stat
+          if git diff --quiet; then
+            echo "docker-compose.yml didn't change, expected $CURRENT_TAG -> $TAG"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Publish images $TAG"
+          # The branch may have moved while the images were building
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

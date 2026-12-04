@@ -1,7 +1,0 @@
-#!/bin/sh
-
-set -e
-
-envsubst < /etc/varnish/templates/default.vcl.template > /etc/varnish/default.vcl
-
-exec "$@"

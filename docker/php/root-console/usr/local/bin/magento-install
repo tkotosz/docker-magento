@@ -1,0 +1,144 @@
+#!/bin/sh
+#
+# Installs a fresh Magento store into /app.
+#
+# Run it once with: docker compose run --rm install [setup:install options]
+# (the "install" service in docker-compose.yml runs this script as appuser)
+#
+# Any arguments are passed on to `bin/magento setup:install` after the defaults below,
+# so they override them, for example:
+#   docker compose run --rm install --language=de_DE --currency=EUR --admin-password=secret123
+#
+# Settings (environment variables, passed in by docker-compose.yml):
+#   MAGENTO_VERSION         Magento version to install       (default: 2.4.9)
+#   PROJECT_HOST            host name of the store           (default: magento.localhost)
+#   HTTPS_PORT              host port for https              (default: 443)
+#   MAGENTO_REPOSITORY_URL  composer repository for Magento  (default: https://repo.magento.com/)
+#   MARIADB_DATABASE, MARIADB_USER, MARIADB_PASSWORD                    database credentials
+#   RABBITMQ_DEFAULT_USER, RABBITMQ_DEFAULT_PASS, RABBITMQ_DEFAULT_VHOST  queue credentials
+# (the credentials are defined once in docker-compose.yml, see x-database-credentials and x-queue-credentials)
+#
+# Composer needs access keys for repo.magento.com: put them in /app/auth.json,
+# or composer asks for them.
+
+set -e
+
+MAGENTO_VERSION="${MAGENTO_VERSION:-2.4.9}"
+PROJECT_HOST="${PROJECT_HOST:-magento.localhost}"
+HTTPS_PORT="${HTTPS_PORT:-443}"
+MAGENTO_REPOSITORY_URL="${MAGENTO_REPOSITORY_URL:-https://repo.magento.com/}"
+
+# The credentials have no defaults here: they must come from docker-compose.yml
+: "${MARIADB_DATABASE:?missing, set by docker-compose.yml}"
+: "${MARIADB_USER:?missing, set by docker-compose.yml}"
+: "${MARIADB_PASSWORD:?missing, set by docker-compose.yml}"
+: "${RABBITMQ_DEFAULT_USER:?missing, set by docker-compose.yml}"
+: "${RABBITMQ_DEFAULT_PASS:?missing, set by docker-compose.yml}"
+: "${RABBITMQ_DEFAULT_VHOST:?missing, set by docker-compose.yml}"
+
+if [ "$HTTPS_PORT" = "443" ]; then
+    BASE_URL="https://$PROJECT_HOST/"
+else
+    BASE_URL="https://$PROJECT_HOST:$HTTPS_PORT/"
+fi
+
+cd /app
+
+# Only install into a folder without Magento, so an existing project is never overwritten
+if [ -f composer.json ] || [ -f app/etc/env.php ]; then
+    echo "This folder already has a Magento project (composer.json or app/etc/env.php exists)."
+    echo "Nothing was changed. To start it run: docker compose up -d --wait"
+    exit 1
+fi
+
+if [ -f auth.json ]; then
+    COMPOSER_AUTH="$(cat auth.json)"
+    export COMPOSER_AUTH
+fi
+
+set -x
+
+# Create the project in a temporary folder (this folder isn't empty) and copy it over
+rm -rf /tmp/magento
+composer create-project --no-install --repository="$MAGENTO_REPOSITORY_URL" \
+    magento/project-community-edition="$MAGENTO_VERSION" /tmp/magento
+cp -R /tmp/magento/. .
+rm -rf /tmp/magento
+
+composer config repositories.0 composer "$MAGENTO_REPOSITORY_URL"
+composer install
+
+# The host names and ports are the services in docker-compose.yml.
+# "$@" comes last: options given to this script override the defaults above it.
+bin/magento setup:install \
+    --base-url "$BASE_URL" \
+    --base-url-secure "$BASE_URL" \
+    --use-rewrites 1 \
+    --use-secure 1 \
+    --use-secure-admin 1 \
+    --backend-frontname "admin" \
+    --admin-user "admin" \
+    --admin-password "admin123" \
+    --admin-email "admin@example.com" \
+    --admin-firstname "admin" \
+    --admin-lastname "admin" \
+    --db-host "database" \
+    --db-name "$MARIADB_DATABASE" \
+    --db-user "$MARIADB_USER" \
+    --db-password "$MARIADB_PASSWORD" \
+    --search-engine "opensearch" \
+    --opensearch-host "search" \
+    --opensearch-port 9200 \
+    --session-save "redis" \
+    --session-save-redis-host "session" \
+    --session-save-redis-port 6379 \
+    --session-save-redis-db 0 \
+    --cache-backend "redis" \
+    --cache-backend-redis-server "cache" \
+    --cache-backend-redis-port 6379 \
+    --cache-backend-redis-db 0 \
+    --page-cache "redis" \
+    --page-cache-redis-server "cache" \
+    --page-cache-redis-port 6379 \
+    --page-cache-redis-db 1 \
+    --amqp-host "queue" \
+    --amqp-port 5672 \
+    --amqp-user "$RABBITMQ_DEFAULT_USER" \
+    --amqp-password "$RABBITMQ_DEFAULT_PASS" \
+    --amqp-virtualhost "$RABBITMQ_DEFAULT_VHOST" \
+    --http-cache-hosts "http-cache:80" \
+    "$@"
+
+# Use Varnish as full page cache
+bin/magento config:set system/full_page_cache/caching_application 2
+
+# Dev settings: developer mode, and no two-factor auth for the admin login
+bin/magento deploy:mode:set developer
+bin/magento module:disable Magento_AdminAdobeImsTwoFactorAuth Magento_TwoFactorAuth
+
+bin/magento cache:flush
+
+set +x
+
+ADMIN_PATH="$(bin/magento info:adminuri | sed -n 's#^Admin URI: /##p')"
+
+echo
+echo "Magento $MAGENTO_VERSION is installed. Start the rest of the environment with: docker compose up -d --wait"
+echo
+echo "Store:   $BASE_URL"
+echo "Admin:   ${BASE_URL}${ADMIN_PATH:-admin}"
+if [ "$#" -eq 0 ]; then
+    echo "         user admin, password admin123"
+else
+    echo "         user admin, password admin123, unless you changed them with your options"
+fi
+echo
+case "$PROJECT_HOST" in
+    *.localhost)
+        echo "Browsers open $PROJECT_HOST without a hosts file entry. If other tools on your machine can't"
+        echo "resolve it (common on macOS and Windows), add this line to /etc/hosts: 127.0.0.1 $PROJECT_HOST"
+        ;;
+    *)
+        echo "Add this line to /etc/hosts on your machine: 127.0.0.1 $PROJECT_HOST"
+        ;;
+esac

@@ -1,0 +1,41 @@
+# Docker's DNS server: re-resolve container names, so a recreated container (new IP) keeps working
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+upstream fastcgi_backend {
+    zone fastcgi_backend 64k;
+    server ${FPM_HOST}:${FPM_PORT} resolve;
+}
+
+upstream fastcgi_backend_debug {
+    zone fastcgi_backend_debug 64k;
+    server ${FPM_DEBUG_HOST}:${FPM_DEBUG_PORT} resolve;
+}
+
+map $http_cookie $backend {
+    default fastcgi_backend;
+    "~XDEBUG_SESSION=" fastcgi_backend_debug;
+}
+
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+
+    server_name _;
+
+    set $MAGE_ROOT /app;
+    set $MAGE_DEBUG_SHOW_ARGS 0;
+
+    # No Magento in the project folder yet: explain how to install it instead of answering 404
+    if (!-f $MAGE_ROOT/pub/index.php) {
+        rewrite ^ /magento-not-installed.html last;
+    }
+
+    location = /magento-not-installed.html {
+        root /usr/share/nginx/magento-dev;
+        try_files /not-installed.html =404;
+        # never cached by Varnish or the browser, so the store shows up right after the install
+        add_header Cache-Control "no-store" always;
+    }
+
+    include /etc/nginx/includes/magento.conf;
+}
