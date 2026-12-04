@@ -1,0 +1,42 @@
+# Local environment settings and secrets
+/.env
+/auth.json
+/caddy-root.crt
+/docker-compose.override.yml
+
+# IDE
+/.idea/
+/.vscode/
+
+# Magento files created by composer and bin/magento
+/app/etc/*
+/app/design/adminhtml/Magento/
+/app/design/frontend/Magento/
+/bin/
+/dev/
+/generated/
+/lib/
+/phpserver/
+/pub/
+/setup/
+/var/
+/vendor/
+/.htaccess
+/.htaccess.sample
+/.php-cs-fixer.dist.php
+/.user.ini
+/app/.htaccess
+/app/*.php
+/auth.json.sample
+/CHANGELOG.md
+/COPYING.txt
+/Gruntfile.js.sample
+/grunt-config.json.sample
+/LICENSE.txt
+/LICENSE_AFL.txt
+/nginx.conf.sample
+/package.json.sample
+/SECURITY.md
+
+# Keep the Magento project configuration
+!/app/etc/config.php
