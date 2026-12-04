@@ -65,7 +65,11 @@ composer create-project --no-install --repository="$MAGENTO_REPOSITORY_URL" \
 cp -R /tmp/magento/. .
 rm -rf /tmp/magento
 
-composer config repositories.0 composer "$MAGENTO_REPOSITORY_URL"
+# The project template usually lists its repository already (repo.magento.com, or the mirror's own URL);
+# add the chosen one only when it's missing, so composer.json doesn't list it twice
+if ! grep -qF "\"$MAGENTO_REPOSITORY_URL\"" composer.json; then
+    composer config repositories.magento composer "$MAGENTO_REPOSITORY_URL"
+fi
 composer install
 
 # The host names and ports are the services in docker-compose.yml.
