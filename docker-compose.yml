@@ -49,7 +49,7 @@ services:
       - backend
 
   http-cache:
-    image: tkotosz/magento-dev-http-cache:2.4.9-1
+    image: tkotosz/magento-dev-http-cache:2.4.9-2
     build:
       context: docker/http-cache
     environment:
@@ -65,7 +65,7 @@ services:
       - backend
 
   web:
-    image: tkotosz/magento-dev-web:2.4.9-1
+    image: tkotosz/magento-dev-web:2.4.9-2
     build:
       context: docker/web
     environment:
@@ -80,7 +80,7 @@ services:
       - backend
 
   php:
-    image: tkotosz/magento-dev-php:2.4.9-1
+    image: tkotosz/magento-dev-php:2.4.9-2
     build:
       context: docker/php
       target: fpm
@@ -109,7 +109,7 @@ services:
       - backend
 
   php-debug:
-    image: tkotosz/magento-dev-php:2.4.9-1
+    image: tkotosz/magento-dev-php:2.4.9-2
     build:
       context: docker/php
       target: fpm
@@ -236,7 +236,7 @@ services:
       - backend
 
   console:
-    image: tkotosz/magento-dev-console:2.4.9-1
+    image: tkotosz/magento-dev-console:2.4.9-2
     build:
       context: docker/php
       target: console
@@ -268,7 +268,7 @@ services:
       - backend
 
   console-debug:
-    image: tkotosz/magento-dev-console:2.4.9-1
+    image: tkotosz/magento-dev-console:2.4.9-2
     build:
       context: docker/php
       target: console
@@ -310,7 +310,7 @@ services:
   #   docker compose run --rm install --language=de_DE --currency=EUR --admin-password=secret123
   # Its profile keeps it out of a normal `docker compose up`.
   install:
-    image: tkotosz/magento-dev-console:2.4.9-1
+    image: tkotosz/magento-dev-console:2.4.9-2
     build:
       context: docker/php
       target: console
