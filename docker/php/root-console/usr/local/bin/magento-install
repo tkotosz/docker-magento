@@ -1,6 +1,7 @@
 #!/bin/sh
 #
-# Installs a fresh Magento store into /app.
+# Installs a fresh Magento store into /app: a new project, or the code that's already there (like a cloned
+# project that has no database yet), as long as it isn't installed (no app/etc/env.php).
 #
 # Run it once with: docker compose run --rm install [setup:install options]
 # (the "install" service in docker-compose.yml runs this script as appuser)
@@ -10,10 +11,10 @@
 #   docker compose run --rm install --language=de_DE --currency=EUR --admin-password=secret123
 #
 # Settings (environment variables, passed in by docker-compose.yml):
-#   MAGENTO_VERSION         Magento version to install       (default: 2.4.9)
+#   MAGENTO_VERSION         Magento version to install       (default: 2.4.9; new projects only)
 #   PROJECT_HOST            host name of the store           (default: magento.localhost)
 #   HTTPS_PORT              host port for https              (default: 443)
-#   MAGENTO_REPOSITORY_URL  composer repository for Magento  (default: https://repo.magento.com/)
+#   MAGENTO_REPOSITORY_URL  composer repository for Magento  (default: https://repo.magento.com/; new projects only)
 #   MARIADB_DATABASE, MARIADB_USER, MARIADB_PASSWORD                    database credentials
 #   RABBITMQ_DEFAULT_USER, RABBITMQ_DEFAULT_PASS, RABBITMQ_DEFAULT_VHOST  queue credentials
 # (the credentials are defined once in docker-compose.yml, see x-database-credentials and x-queue-credentials)
@@ -44,9 +45,9 @@ fi
 
 cd /app
 
-# Only install into a folder without Magento, so an existing project is never overwritten
-if [ -f composer.json ] || [ -f app/etc/env.php ]; then
-    echo "This folder already has a Magento project (composer.json or app/etc/env.php exists)."
+# Never install over an installed project
+if [ -f app/etc/env.php ]; then
+    echo "This folder already has an installed Magento project (app/etc/env.php exists)."
     echo "Nothing was changed. To start it run: docker compose up -d --wait"
     exit 1
 fi
@@ -58,19 +59,24 @@ fi
 
 set -x
 
-# Create the project in a temporary folder (this folder isn't empty) and copy it over
-rm -rf /tmp/magento
-composer create-project --no-install --repository="$MAGENTO_REPOSITORY_URL" \
-    magento/project-community-edition="$MAGENTO_VERSION" /tmp/magento
-cp -R /tmp/magento/. .
-rm -rf /tmp/magento
+if [ -f composer.json ]; then
+    # The project's own code (its composer.json decides the Magento version and where packages come from)
+    composer install
+else
+    # Create the project in a temporary folder (this folder isn't empty) and copy it over
+    rm -rf /tmp/magento
+    composer create-project --no-install --repository="$MAGENTO_REPOSITORY_URL" \
+        magento/project-community-edition="$MAGENTO_VERSION" /tmp/magento
+    cp -R /tmp/magento/. .
+    rm -rf /tmp/magento
 
-# The project template usually lists its repository already (repo.magento.com, or the mirror's own URL);
-# add the chosen one only when it's missing, so composer.json doesn't list it twice
-if ! grep -qF "\"$MAGENTO_REPOSITORY_URL\"" composer.json; then
-    composer config repositories.magento composer "$MAGENTO_REPOSITORY_URL"
+    # The project template usually lists its repository already (repo.magento.com, or the mirror's own URL);
+    # add the chosen one only when it's missing, so composer.json doesn't list it twice
+    if ! grep -qF "\"$MAGENTO_REPOSITORY_URL\"" composer.json; then
+        composer config repositories.magento composer "$MAGENTO_REPOSITORY_URL"
+    fi
+    composer install
 fi
-composer install
 
 # The host names and ports are the services in docker-compose.yml.
 # "$@" comes last: options given to this script override the defaults above it.
