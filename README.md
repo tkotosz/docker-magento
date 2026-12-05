@@ -21,8 +21,9 @@ repository is only for building them). The `.gitignore` is optional, see below.
 2. it creates the Magento project in this folder, installs it and switches it to developer mode
    with admin 2FA disabled, then exits.
 
-It refuses to run in a folder that already has Magento (`composer.json` or `app/etc/env.php`), so it can't
-overwrite a project. A plain `docker compose up` never runs it: until Magento is installed, the store shows
+It refuses to run in a folder with an installed Magento (`app/etc/env.php`), so it can't overwrite a project.
+In a folder that has a project's code but no database yet, it installs that code instead: see
+[Existing code without a database](#existing-code-without-a-database). A plain `docker compose up` never runs it: until Magento is installed, the store shows
 a page with these two commands.
 
 `docker compose up -d --wait` then starts everything else.
@@ -115,6 +116,21 @@ docker compose up -d --wait
 ```
 
 The store is then at https://my-shop.localhost:8443/.
+
+## Existing code without a database
+
+For a project's code without a database yet (a cloned open source project, a demo, a CI job), the same `install`
+service installs it fresh: it runs `composer install` for the project's own `composer.json` instead of creating a new
+project, then installs Magento as above.
+
+```bash
+cd my-project
+curl -fsSLO https://raw.githubusercontent.com/tkotosz/docker-magento/2.4.9/docker-compose.yml
+docker compose run --rm install
+docker compose up -d --wait
+```
+
+`MAGENTO_VERSION` and `MAGENTO_REPOSITORY_URL` don't apply here: the project's `composer.json` decides both.
 
 ## Existing project
 
