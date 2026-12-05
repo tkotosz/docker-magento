@@ -260,6 +260,20 @@ Restart the browser afterwards.
 The authority is stored in the `proxy-data` volume, so it survives restarts and `docker compose down`. After
 `docker compose down --volumes` Caddy creates a new one, which you need to trust again.
 
+## Reaching the store from the containers
+
+Inside the Docker network, `PROJECT_HOST` is the `proxy` service too, so code in the containers (like tests or
+scripts in `console`) uses the same URL as the browser, `https://PROJECT_HOST:HTTPS_PORT/`. Magento's own URLs and
+redirects then fit.
+
+- **Names ending in `.localhost`, like the default `magento.localhost`:** curl, and PHP's curl extension, answer them
+  with `127.0.0.1` without asking the network's DNS, so they can't connect. PHP's own streams (`file_get_contents()`,
+  or Guzzle with its `StreamHandler`) do ask it. With curl, give the address yourself:
+  `curl --resolve magento.localhost:443:$(getent hosts magento.localhost | cut -d' ' -f1) https://magento.localhost/`.
+- **The certificate:** point the client at `caddy-root.crt` (see above), for example `curl --cacert caddy-root.crt`
+  or Guzzle's `verify` option. Don't mount the `proxy-data` volume into other containers: it holds the authority's
+  private key.
+
 ## SSH keys in the console
 
 To install private packages over SSH, mount your keys in `docker-compose.override.yml`:
